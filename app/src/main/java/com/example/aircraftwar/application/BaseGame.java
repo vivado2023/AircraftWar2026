@@ -40,7 +40,13 @@ import java.util.List;
  */
 public abstract class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runnable, PropEffectHandler {
     public enum GameEvent {
-        BULLET_HIT, BOMB, SUPPLY, BOSS_STARTED, BOSS_ENDED, GAME_OVER
+        BULLET_HIT, BOMB, SUPPLY, BOSS_STARTED, BOSS_ENDED, GAME_OVER, SCORE_CHANGED
+    }
+
+    private volatile int opponentScore = -1;
+
+    public void setOpponentScore(int opponentScore) {
+        this.opponentScore = opponentScore;
     }
 
     public interface EventListener {
@@ -213,6 +219,7 @@ public abstract class BaseGame extends SurfaceView implements SurfaceHolder.Call
     // ==================== 模板方法：固定主循环流程 ====================
 
     public final void action() {
+        int previousScore = score;
         enemySpawnAction();
         shootAction();
         bulletsMoveAction();
@@ -224,6 +231,9 @@ public abstract class BaseGame extends SurfaceView implements SurfaceHolder.Call
         checkResultAction();
 
         if (!gameOverFlag) {
+            if (score != previousScore) {
+                reportEvent(GameEvent.SCORE_CHANGED);
+            }
             boolean bossActive = bossExists();
             if (bossActive != bossActiveLastFrame) {
                 bossActiveLastFrame = bossActive;
@@ -594,13 +604,16 @@ public abstract class BaseGame extends SurfaceView implements SurfaceHolder.Call
 
         canvas.drawText("SCORE: " + this.score, 10, 25, paint);
         canvas.drawText("LIFE: " + this.heroAircraft.getHp(), 10, 47, paint);
+        if (opponentScore >= 0) {
+            canvas.drawText("RIVAL: " + opponentScore, 10, 69, paint);
+        }
     }
 
     private void paintGameOver(Canvas canvas) {
         paint.setColor(Color.YELLOW);
         paint.setTextSize(48);
 
-        String msg = "GAME OVER  score=" + score;
+        String msg = opponentScore >= 0 ? "WAITING..." : "GAME OVER  score=" + score;
         canvas.drawText(
                 msg,
                 (GameConfig.WINDOW_WIDTH - paint.measureText(msg)) / 2f,
