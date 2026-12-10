@@ -42,13 +42,13 @@ public final class Lab5Server {
                     """);
         }
 
-        HttpServer http = HttpServer.create(new InetSocketAddress(8080), 0);
+        HttpServer http = HttpServer.create(new InetSocketAddress(18080), 0);
         http.createContext("/api/ranks", Lab5Server::handleRanks);
         http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 
         try (ServerSocket tcp = new ServerSocket(8888)) {
             http.start();
-            System.out.println("Battle TCP :8888 | Ranking HTTP :8080");
+            System.out.println("Battle TCP :8888 | Ranking HTTP :18080");
 
             while (true) {
                 Socket socket = tcp.accept();
