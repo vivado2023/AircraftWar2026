@@ -21,13 +21,17 @@ public final class BattleClient {
     private volatile boolean closed;
 
     public void connect(
-            String host, Consumer<JSONObject> onMessage, Runnable onDisconnected
+            String host, int difficulty,
+            Consumer<JSONObject> onMessage, Runnable onDisconnected
     ) {
         new Thread(() -> {
             try {
                 socket.connect(new InetSocketAddress(host, 8888), 5000);
                 output = new PrintWriter(new OutputStreamWriter(
                         socket.getOutputStream(), StandardCharsets.UTF_8), true);
+
+                // 连上后先声明所选难度，服务器按难度配对（同难度才开局）
+                output.println("{\"type\":\"JOIN\",\"difficulty\":" + difficulty + "}");
 
                 try (var reader = new BufferedReader(new InputStreamReader(
                         socket.getInputStream(), StandardCharsets.UTF_8))) {

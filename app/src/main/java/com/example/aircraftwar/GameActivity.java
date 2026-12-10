@@ -63,18 +63,35 @@ public class GameActivity extends AppCompatActivity {
             return;
         }
 
+        // 联机模式：难度随 Intent 传入，连上后按难度配对
+        difficulty = getIntent().getIntExtra(EXTRA_DIFFICULTY, ScoreRecord.DIFFICULTY_EASY);
+
         TextView waiting = new TextView(this);
         waiting.setGravity(Gravity.CENTER);
         waiting.setTextSize(22);
-        waiting.setText("正在连接，等待第二位玩家…");
+        waiting.setText("难度：" + difficultyName(difficulty)
+                + "\n正在连接，等待第二位玩家…");
         setContentView(waiting);
 
         battle = new BattleClient();
         battle.connect(
                 battleHost,
+                difficulty,
                 message -> mainHandler.post(() -> handleBattleMessage(message)),
                 () -> mainHandler.post(() -> endDisconnected("连接已断开"))
         );
+    }
+
+    private static String difficultyName(int difficulty) {
+        switch (difficulty) {
+            case ScoreRecord.DIFFICULTY_NORMAL:
+                return "普通";
+            case ScoreRecord.DIFFICULTY_HARD:
+                return "困难";
+            case ScoreRecord.DIFFICULTY_EASY:
+            default:
+                return "简单";
+        }
     }
 
     private void startGame(){
@@ -316,6 +333,7 @@ public class GameActivity extends AppCompatActivity {
                     JSONObject row = new JSONObject();
                     try {
                         row.put("id", uploadId);
+                        row.put("difficulty", difficulty);
                         row.put("name", name);
                         row.put("score", finalScore);
                     } catch (JSONException e) {
@@ -324,7 +342,7 @@ public class GameActivity extends AppCompatActivity {
                     }
 
                     view.setEnabled(false);
-                    CloudRanks.request(this, battleHost, row, response -> {
+                    CloudRanks.request(this, battleHost, difficulty, row, response -> {
                         dialog.dismiss();
                         Toast.makeText(this, "已上传云排行榜", Toast.LENGTH_SHORT).show();
                         finish();

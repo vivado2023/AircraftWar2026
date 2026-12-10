@@ -19,8 +19,8 @@ import java.util.function.Consumer;
 public final class CloudRanks {
     private CloudRanks() {}
 
-    public static void show(Activity activity, String host) {
-        request(activity, host, null, body -> {
+    public static void show(Activity activity, String host, int difficulty) {
+        request(activity, host, difficulty, null, body -> {
             try {
                 JSONArray rows = new JSONArray(body);
                 StringBuilder list = new StringBuilder();
@@ -33,7 +33,7 @@ public final class CloudRanks {
                 }
 
                 new AlertDialog.Builder(activity)
-                        .setTitle("双人对战云排行榜")
+                        .setTitle("云排行榜 · " + difficultyName(difficulty))
                         .setMessage(list.length() == 0 ? "暂无成绩" : list.toString())
                         .setPositiveButton("关闭", null)
                         .show();
@@ -44,13 +44,25 @@ public final class CloudRanks {
                 activity, "查询失败：" + error, Toast.LENGTH_LONG).show());
     }
 
+    private static String difficultyName(int difficulty) {
+        switch (difficulty) {
+            case 1:
+                return "普通模式";
+            case 2:
+                return "困难模式";
+            case 0:
+            default:
+                return "简单模式";
+        }
+    }
+
     public static void request(
-            Activity activity, String host, JSONObject body,
+            Activity activity, String host, int difficulty, JSONObject body,
             Consumer<String> onSuccess, Consumer<String> onError
     ) {
         new Thread(() -> {
             try {
-                String response = exchange(host, body);
+                String response = exchange(host, difficulty, body);
                 activity.runOnUiThread(() -> {
                     if (!activity.isFinishing() && !activity.isDestroyed()) {
                         onSuccess.accept(response);
@@ -67,9 +79,11 @@ public final class CloudRanks {
         }, "cloud-ranks").start();
     }
 
-    private static String exchange(String host, JSONObject body) throws IOException {
+    private static String exchange(String host, int difficulty, JSONObject body)
+            throws IOException {
         HttpURLConnection connection = (HttpURLConnection)
-                new URL("http://" + host + ":8080/api/ranks").openConnection();
+                new URL("http://" + host + ":8080/api/ranks?difficulty=" + difficulty)
+                        .openConnection();
 
         try {
             connection.setConnectTimeout(5000);

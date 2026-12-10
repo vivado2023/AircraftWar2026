@@ -50,6 +50,15 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_cloud_rank).setOnClickListener(view -> chooseServer(false));
     }
 
+    /** 弹出难度选择（简单/普通/困难），选定后回调 */
+    private void chooseDifficulty(java.util.function.IntConsumer onChosen) {
+        String[] names = {"简单模式", "普通模式", "困难模式"};
+        new AlertDialog.Builder(this)
+                .setTitle("选择难度")
+                .setItems(names, (dialog, which) -> onChosen.accept(which))
+                .show();
+    }
+
     private void openGame(int difficulty) {
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra(GameActivity.EXTRA_DIFFICULTY, difficulty);
@@ -79,15 +88,19 @@ public class MainActivity extends AppCompatActivity {
                     preferences.edit().putString("host", host).apply();
 
                     Runnable action = () -> {
-                        if (battle) {
-                            Intent intent = new Intent(this, GameActivity.class);
-                            intent.putExtra(GameActivity.EXTRA_BATTLE_HOST, host);
-                            intent.putExtra(GameActivity.EXTRA_DIFFICULTY, 1);
-                            intent.putExtra(GameActivity.EXTRA_AUDIO_ENABLED, audioSwitch.isChecked());
-                            startActivity(intent);
-                        } else {
-                            CloudRanks.show(this, host);
-                        }
+                        // 实验六扩展：联机与云排行榜都先选难度，
+                        // 服务器按难度配对/分区存储
+                        chooseDifficulty(difficulty -> {
+                            if (battle) {
+                                Intent intent = new Intent(this, GameActivity.class);
+                                intent.putExtra(GameActivity.EXTRA_BATTLE_HOST, host);
+                                intent.putExtra(GameActivity.EXTRA_DIFFICULTY, difficulty);
+                                intent.putExtra(GameActivity.EXTRA_AUDIO_ENABLED, audioSwitch.isChecked());
+                                startActivity(intent);
+                            } else {
+                                CloudRanks.show(this, host, difficulty);
+                            }
+                        });
                     };
 
                     if (Build.VERSION.SDK_INT >= 37

@@ -20,14 +20,18 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 
 public final class Lab5Server {
     private static final Gson GSON = new Gson();
     private static final String DB = "jdbc:sqlite:data/ranks.db";
-    private static Player waiting;
+
+    /** 按难度（0 简单 / 1 普通 / 2 困难）分开的等待队列：同难度才配对 */
+    private static final Map<Integer, Player> WAITING = new HashMap<>();
 
     public static void main(String[] args) throws Exception {
         Files.createDirectories(Path.of("data"));
@@ -40,15 +44,32 @@ public final class Lab5Server {
                         score INTEGER NOT NULL
                     )
                     """);
+            // 旧库迁移：v1 表没有 difficulty 列，补一列（默认 0=简单）
+            boolean hasDifficulty = false;
+            try (var columns = statement.executeQuery("PRAGMA table_info(ranks)")) {
+                while (columns.next()) {
+                    if ("difficulty".equals(columns.getString("name"))) {
+                        hasDifficulty = true;
+                    }
+                }
+            }
+            if (!hasDifficulty) {
+                statement.executeUpdate(
+                        "ALTER TABLE ranks ADD COLUMN difficulty INTEGER DEFAULT 0");
+            }
         }
 
-        HttpServer http = HttpServer.create(new InetSocketAddress(8080), 0);
+        // HTTP 端口可用环境变量覆盖（默认 8080；本机 8080 被占用时可临时改端口）
+        int httpPort = Integer.parseInt(
+                System.getenv().getOrDefault("AIRCRAFTWAR_HTTP_PORT", "8080"));
+
+        HttpServer http = HttpServer.create(new InetSocketAddress(httpPort), 0);
         http.createContext("/api/ranks", Lab5Server::handleRanks);
         http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 
         try (ServerSocket tcp = new ServerSocket(8888)) {
             http.start();
-            System.out.println("Battle TCP :8888 | Ranking HTTP :8080");
+            System.out.println("Battle TCP :8888 | Ranking HTTP :" + httpPort);
 
             while (true) {
                 Socket socket = tcp.accept();
@@ -67,6 +88,19 @@ public final class Lab5Server {
              var output = new PrintWriter(new OutputStreamWriter(
                      socket.getOutputStream(), StandardCharsets.UTF_8), true)) {
             player = new Player(output);
+
+            // 第一行必须是 JOIN：携带所选难度（0/1/2）
+            String firstLine = input.readLine();
+            if (firstLine == null) {
+                return;
+            }
+            JsonObject joinMessage = JsonParser.parseString(firstLine).getAsJsonObject();
+            int difficulty = joinMessage.get("difficulty").getAsInt();
+            if (!"JOIN".equals(joinMessage.get("type").getAsString())
+                    || difficulty < 0 || difficulty > 2) {
+                return;
+            }
+            player.difficulty = difficulty;
             join(player);
 
             String line;
@@ -85,22 +119,26 @@ public final class Lab5Server {
         }
     }
 
+    /** 按难度配对：同难度队列里已有等待者则开局，否则进入该难度的等待队列 */
     private static synchronized void join(Player player) {
-        if (waiting == null) {
-            waiting = player;
+        Player other = WAITING.get(player.difficulty);
+
+        if (other == null) {
+            WAITING.put(player.difficulty, player);
             player.send("WAIT", 0, 0);
+            System.out.println("Waiting: difficulty=" + player.difficulty);
             return;
         }
 
-        Player first = waiting;
-        waiting = null;
-        Match match = new Match(first, player);
+        WAITING.remove(player.difficulty);
+        Match match = new Match(other, player);
         match.start();
+        System.out.println("Match started: difficulty=" + player.difficulty);
     }
 
     private static synchronized void leave(Player player) {
-        if (waiting == player) {
-            waiting = null;
+        if (WAITING.get(player.difficulty) == player) {
+            WAITING.remove(player.difficulty);
         }
         if (player.match != null) {
             player.match.disconnect(player);
@@ -110,6 +148,7 @@ public final class Lab5Server {
     private static final class Player {
         final PrintWriter output;
         volatile Match match;
+        int difficulty;
         int score;
         boolean dead;
 
@@ -203,16 +242,34 @@ public final class Lab5Server {
                         String id = UUID.fromString(item.get("id").getAsString()).toString();
                         String name = item.get("name").getAsString().trim();
                         int score = item.get("score").getAsBigDecimal().intValueExact();
+                        int difficulty = item.get("difficulty").getAsInt();
 
-                        if (name.isEmpty() || name.length() > 24 || score < 0) {
+                        if (name.isEmpty() || name.length() > 24 || score < 0
+                                || difficulty < 0 || difficulty > 2) {
                             throw new IllegalArgumentException("invalid record");
                         }
 
-                        insertRank(id, name, score);
+                        insertRank(id, difficulty, name, score);
                         reply(exchange, 200, "{\"ok\":true}");
                     }
 
-                    case "GET" -> reply(exchange, 200, GSON.toJson(readRanks()));
+                    case "GET" -> {
+                        // ?difficulty=0/1/2，缺省 0（简单）
+                        String query = exchange.getRequestURI().getQuery();
+                        int difficulty = 0;
+                        if (query != null) {
+                            for (String pair : query.split("&")) {
+                                String[] kv = pair.split("=", 2);
+                                if (kv.length == 2 && "difficulty".equals(kv[0])) {
+                                    difficulty = Integer.parseInt(kv[1]);
+                                }
+                            }
+                        }
+                        if (difficulty < 0 || difficulty > 2) {
+                            throw new IllegalArgumentException("invalid difficulty");
+                        }
+                        reply(exchange, 200, GSON.toJson(readRanks(difficulty)));
+                    }
 
                     default -> {
                         exchange.getResponseHeaders().set("Allow", "GET, POST");
@@ -228,28 +285,33 @@ public final class Lab5Server {
         }
     }
 
-    private static synchronized void insertRank(String id, String name, int score)
+    private static synchronized void insertRank(String id, int difficulty,
+                                                String name, int score)
             throws SQLException {
         try (var db = DriverManager.getConnection(DB);
              var statement = db.prepareStatement(
-                     "INSERT OR IGNORE INTO ranks(id, name, score) VALUES (?, ?, ?)")) {
+                     "INSERT OR IGNORE INTO ranks(id, difficulty, name, score) VALUES (?, ?, ?, ?)")) {
             statement.setString(1, id);
-            statement.setString(2, name);
-            statement.setInt(3, score);
+            statement.setInt(2, difficulty);
+            statement.setString(3, name);
+            statement.setInt(4, score);
             statement.executeUpdate();
         }
     }
 
     private record Rank(String name, int score) {}
 
-    private static synchronized List<Rank> readRanks() throws SQLException {
+    private static synchronized List<Rank> readRanks(int difficulty) throws SQLException {
         List<Rank> ranks = new ArrayList<>();
         try (var db = DriverManager.getConnection(DB);
              var statement = db.prepareStatement(
-                     "SELECT name, score FROM ranks ORDER BY score DESC, rowid LIMIT 20");
-             var rows = statement.executeQuery()) {
-            while (rows.next()) {
-                ranks.add(new Rank(rows.getString("name"), rows.getInt("score")));
+                     "SELECT name, score FROM ranks WHERE difficulty=? "
+                             + "ORDER BY score DESC, rowid LIMIT 20")) {
+            statement.setInt(1, difficulty);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    ranks.add(new Rank(rows.getString("name"), rows.getInt("score")));
+                }
             }
         }
         return ranks;
