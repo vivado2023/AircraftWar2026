@@ -69,7 +69,7 @@ public final class CloudRanks {
 
     private static String exchange(String host, JSONObject body) throws IOException {
         HttpURLConnection connection = (HttpURLConnection)
-                new URL("http://" + host + ":18080/api/ranks").openConnection();
+                new URL("http://" + host + ":8080/api/ranks").openConnection();
 
         try {
             connection.setConnectTimeout(5000);
